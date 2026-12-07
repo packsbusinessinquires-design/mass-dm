@@ -18,7 +18,7 @@ GUILD_ID = int(os.environ["GUILD_ID"])
 
 MAX_RECIPIENTS = 10
 DM_DELAY = 2
-COOLDOWN = 300
+COOLDOWN = 0
 
 if not TOKEN:
     raise RuntimeError("DISCORD_TOKEN is missing.")
