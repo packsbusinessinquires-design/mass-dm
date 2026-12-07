@@ -68,10 +68,12 @@ class MassDMBot(commands.Bot):
 
     async def setup_hook(self):
 
+        # Register only /massdm in authorized servers.
         for guild_id in AUTHORIZED_GUILDS:
 
             guild = discord.Object(id=guild_id)
 
+            self.tree.clear_commands(guild=guild)
             self.tree.copy_global_to(guild=guild)
 
             try:
@@ -88,6 +90,13 @@ class MassDMBot(commands.Bot):
                     "Failed to sync server %s",
                     guild_id,
                 )
+
+        # Remove obsolete global slash commands.
+        # Includes the original /announce command.
+        self.tree.clear_commands(guild=None)
+        await self.tree.sync()
+
+        logger.info("Removed old global commands.")
 
     async def on_ready(self):
 
@@ -124,6 +133,7 @@ def authorized(interaction: discord.Interaction):
         )
     )
 
+
 # =========================================================
 #                     MASS DM COMMAND
 # =========================================================
@@ -131,7 +141,7 @@ def authorized(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="massdm",
-    description="Send private announcements to members",
+    description="Send a private message to announcement members",
 )
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
@@ -142,7 +152,7 @@ def authorized(interaction: discord.Interaction):
     key=lambda interaction: interaction.guild_id,
 )
 @app_commands.describe(
-    message="The announcement to send"
+    message="The message to send"
 )
 async def massdm(
     interaction: discord.Interaction,
@@ -175,6 +185,7 @@ async def massdm(
         await interaction.response.defer(ephemeral=True)
 
         try:
+
             members = [
                 member
                 async for member in interaction.guild.fetch_members(
@@ -194,7 +205,7 @@ async def massdm(
         if not members:
 
             await interaction.followup.send(
-                "No eligible announcement recipients.",
+                "No eligible recipients found.",
                 ephemeral=True,
             )
             return
@@ -203,7 +214,7 @@ async def massdm(
         failed = 0
 
         announcement = (
-            f"**Announcement from {interaction.guild.name}**\n\n"
+            f"**Message from {interaction.guild.name}**\n\n"
             f"{message}"
         )
 
@@ -243,6 +254,10 @@ async def massdm(
 
             await asyncio.sleep(DM_DELAY)
 
+        # =================================================
+        #                  DELIVERY REPORT
+        # =================================================
+
         embed = discord.Embed(
             title="Mass DM Complete",
             color=discord.Color.green(),
@@ -280,6 +295,7 @@ async def massdm(
             embed=embed,
             ephemeral=True,
         )
+
 
 # =========================================================
 #                    ERROR HANDLING
@@ -325,6 +341,7 @@ async def massdm_error(
             message,
             ephemeral=True,
         )
+
 
 # =========================================================
 #                       START BOT
