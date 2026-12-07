@@ -27,8 +27,8 @@ AUTHORIZED_USERS = {
 
 ANNOUNCEMENT_ROLE = "Announcements"
 
-DM_DELAY = 2
-COOLDOWN = 300
+DM_DELAY = 0
+COOLDOWN = 0
 
 if not TOKEN:
     raise RuntimeError("DISCORD_TOKEN is missing.")
