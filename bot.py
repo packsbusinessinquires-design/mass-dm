@@ -25,7 +25,7 @@ AUTHORIZED_USERS = {
     1445955834210418698,
 }
 
-MAX_RECIPIENTS = 9999999
+MAX_RECIPIENTS = 999999999
 DM_DELAY = 0
 COOLDOWN = 0
 
@@ -164,20 +164,11 @@ def voice_authorized(interaction: discord.Interaction):
 )
 @app_commands.describe(
     message="The message to send",
-    consent_confirmed="Confirm everyone has agreed to receive DMs",
 )
 async def massdm(
     interaction: discord.Interaction,
     message: app_commands.Range[str, 1, 1800],
-    consent_confirmed: bool,
 ):
-
-    if not consent_confirmed:
-        await interaction.response.send_message(
-            "Please confirm that the recipients agree to receive DMs.",
-            ephemeral=True,
-        )
-        return
 
     if broadcast_lock.locked():
 
