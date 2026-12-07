@@ -9,7 +9,7 @@ A small Discord slash-command bot that posts announcements to a channel you choo
 
 ## Setup
 
-1. In the Discord Developer Portal, create an application and add a bot. Copy its bot token. **Treat the token like a password; never post it or commit it to Git.** If it is ever exposed, reset it in the Developer Portal immediately.
+1. In the Discord Developer Portal, create an application and add a bot. Copy its bot token. **Treat the token like a password; never post it or commit it to Git.** If it has been exposed, reset it in the Developer Portal before using the replacement.
 2. Invite the bot to your server using the `bot` and `applications.commands` OAuth scopes. Give it only the permissions it needs: View Channels and Send Messages in the announcement channel.
 3. Install dependencies:
 
@@ -19,18 +19,16 @@ A small Discord slash-command bot that posts announcements to a channel you choo
    python -m pip install -r requirements.txt
    ```
 
-4. Copy `.env.example` to `.env` and replace the placeholder with your bot token as `DISCORD_TOKEN=...`. The `.env` file is ignored by Git.
-5. Set the token in your shell environment, or load `.env` with a local environment loader of your choice. This minimal bot intentionally does not parse `.env` files. For example:
+4. Copy `.env.example` to `.env` in the project directory. Put your **newly generated** token in `.env`, replacing the placeholder:
 
-   ```bash
-   # macOS/Linux
-   export DISCORD_TOKEN="your-token"
-   python bot.py
+   ```dotenv
+   DISCORD_TOKEN=your_new_token_here
    ```
 
-   ```powershell
-   # Windows PowerShell
-   $env:DISCORD_TOKEN = "your-token"
+   `.env` is listed in `.gitignore`, so Git will not track it. Do not paste the token into chat, source code, screenshots, or commits. If deploying to a hosting service, use its secret/environment-variable settings instead of uploading `.env`.
+5. Start the bot from the project directory:
+
+   ```bash
    python bot.py
    ```
 
@@ -38,6 +36,7 @@ A small Discord slash-command bot that posts announcements to a channel you choo
 
 ## Security notes
 
+- This bot loads `DISCORD_TOKEN` from a local `.env` file using `python-dotenv`, or from the process environment.
 - The bot uses default intents and does not request privileged message-content or member intents.
 - There are no mass-DM commands or persistent bot-admin list.
 - Keep the token out of source control and logs. Use a secret manager or environment variable when hosting the bot.

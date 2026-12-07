@@ -4,7 +4,10 @@ import os
 import discord
 from discord import app_commands
 from discord.ext import commands
+from dotenv import load_dotenv
 
+# Load local development secrets from .env. The file is excluded by .gitignore.
+load_dotenv()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,7 +20,7 @@ def get_token() -> str:
     token = os.getenv("DISCORD_TOKEN", "").strip()
     if not token:
         raise RuntimeError(
-            "DISCORD_TOKEN is not set. Copy .env.example to .env and add your bot token."
+            "DISCORD_TOKEN is not set. Add it to an ignored .env file or your host's secret environment variables."
         )
     return token
 
