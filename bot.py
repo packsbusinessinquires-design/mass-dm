@@ -23,14 +23,12 @@ AUTHORIZED_GUILDS = {
 
 AUTHORIZED_USERS = {
     1445955834210418698,
-    1446310348310446202,
-    1112584464095252570,
 }
 
 ANNOUNCEMENT_ROLE = "Announcements"
 
-DM_DELAY = 0
-COOLDOWN = 0
+DM_DELAY = 2
+COOLDOWN = 300
 
 if not TOKEN:
     raise RuntimeError("DISCORD_TOKEN is missing.")
@@ -47,7 +45,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
-logger = logging.getLogger("massdm_bot")
+logger = logging.getLogger("discord_bot")
 
 # =========================================================
 #                    BOT CONFIGURATION
@@ -55,11 +53,12 @@ logger = logging.getLogger("massdm_bot")
 
 intents = discord.Intents.default()
 intents.members = True
+intents.voice_states = True
 
 broadcast_lock = asyncio.Lock()
 
 
-class MassDMBot(commands.Bot):
+class DiscordBot(commands.Bot):
 
     def __init__(self):
         super().__init__(
@@ -70,7 +69,6 @@ class MassDMBot(commands.Bot):
 
     async def setup_hook(self):
 
-        # Register only /massdm in authorized servers.
         for guild_id in AUTHORIZED_GUILDS:
 
             guild = discord.Object(id=guild_id)
@@ -79,6 +77,7 @@ class MassDMBot(commands.Bot):
             self.tree.copy_global_to(guild=guild)
 
             try:
+
                 synced = await self.tree.sync(guild=guild)
 
                 logger.info(
@@ -88,13 +87,13 @@ class MassDMBot(commands.Bot):
                 )
 
             except discord.HTTPException:
+
                 logger.exception(
                     "Failed to sync server %s",
                     guild_id,
                 )
 
-        # Remove obsolete global slash commands.
-        # Includes the original /announce command.
+        # Remove obsolete global commands.
         self.tree.clear_commands(guild=None)
         await self.tree.sync()
 
@@ -105,6 +104,7 @@ class MassDMBot(commands.Bot):
         logger.info("Logged in as %s", self.user)
 
         for guild in self.guilds:
+
             logger.info(
                 "Connected to %s (%s)",
                 guild.name,
@@ -112,7 +112,7 @@ class MassDMBot(commands.Bot):
             )
 
 
-bot = MassDMBot()
+bot = DiscordBot()
 
 # =========================================================
 #                    PERMISSION CHECK
@@ -143,7 +143,7 @@ def authorized(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="massdm",
-    description="Send a private message to announcement members",
+    description="Send private messages to announcement members",
 )
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
@@ -256,10 +256,6 @@ async def massdm(
 
             await asyncio.sleep(DM_DELAY)
 
-        # =================================================
-        #                  DELIVERY REPORT
-        # =================================================
-
         embed = discord.Embed(
             title="Mass DM Complete",
             color=discord.Color.green(),
@@ -300,12 +296,155 @@ async def massdm(
 
 
 # =========================================================
-#                    ERROR HANDLING
+#                       JOIN COMMAND
 # =========================================================
 
 
-@massdm.error
-async def massdm_error(
+@bot.tree.command(
+    name="join",
+    description="Join your current voice channel",
+)
+@app_commands.guild_only()
+@app_commands.check(authorized)
+async def join(interaction: discord.Interaction):
+
+    voice_state = interaction.user.voice
+
+    if voice_state is None or voice_state.channel is None:
+
+        await interaction.response.send_message(
+            "You must join a voice channel first.",
+            ephemeral=True,
+        )
+        return
+
+    channel = voice_state.channel
+
+    bot_member = interaction.guild.me
+
+    if bot_member is None:
+
+        await interaction.response.send_message(
+            "Unable to verify bot permissions.",
+            ephemeral=True,
+        )
+        return
+
+    permissions = channel.permissions_for(bot_member)
+
+    if not permissions.connect or not permissions.view_channel:
+
+        await interaction.response.send_message(
+            "I do not have permission to join this channel.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True)
+
+    try:
+
+        voice_client = interaction.guild.voice_client
+
+        if voice_client and voice_client.is_connected():
+
+            if voice_client.channel == channel:
+
+                await interaction.followup.send(
+                    "I am already in your voice channel.",
+                    ephemeral=True,
+                )
+                return
+
+            await voice_client.move_to(channel)
+
+        else:
+
+            await channel.connect(
+                timeout=30,
+                reconnect=True,
+                self_deaf=True,
+                self_mute=True,
+            )
+
+        logger.info(
+            "Joined voice channel %s in server %s",
+            channel.name,
+            interaction.guild.name,
+        )
+
+        await interaction.followup.send(
+            f"Joined **{channel.name}**.",
+            ephemeral=True,
+        )
+
+    except Exception:
+
+        logger.exception("Voice connection failed")
+
+        await interaction.followup.send(
+            "Unable to connect to the voice channel. "
+            "Check the Railway logs.",
+            ephemeral=True,
+        )
+
+
+# =========================================================
+#                       LEAVE COMMAND
+# =========================================================
+
+
+@bot.tree.command(
+    name="leave",
+    description="Disconnect from the voice channel",
+)
+@app_commands.guild_only()
+@app_commands.check(authorized)
+async def leave(interaction: discord.Interaction):
+
+    voice_client = interaction.guild.voice_client
+
+    if voice_client is None:
+
+        await interaction.response.send_message(
+            "I am not connected to a voice channel.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True)
+
+    try:
+
+        await voice_client.disconnect()
+
+        logger.info(
+            "Disconnected from voice in server %s",
+            interaction.guild.name,
+        )
+
+        await interaction.followup.send(
+            "Disconnected from the voice channel.",
+            ephemeral=True,
+        )
+
+    except Exception:
+
+        logger.exception("Voice disconnection failed")
+
+        await interaction.followup.send(
+            "Unable to disconnect.",
+            ephemeral=True,
+        )
+
+
+# =========================================================
+#                    GLOBAL ERROR HANDLING
+# =========================================================
+
+
+@bot.tree.error
+async def command_error(
     interaction: discord.Interaction,
     error: app_commands.AppCommandError,
 ):
@@ -324,7 +463,7 @@ async def massdm_error(
     else:
 
         logger.error(
-            "Mass DM command failed",
+            "Command failed",
             exc_info=error,
         )
 
