@@ -8,7 +8,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 # =========================================================
-#                    CONFIGURATION
+# CONFIGURATION
 # =========================================================
 
 load_dotenv()
@@ -25,10 +25,9 @@ AUTHORIZED_USERS = {
     1445955834210418698,
 }
 
-ANNOUNCEMENT_ROLE = "Announcements"
-
-DM_DELAY = 0
-COOLDOWN = 0
+MAX_RECIPIENTS = 10
+DM_DELAY = 2
+COOLDOWN = 300
 
 if not TOKEN:
     raise RuntimeError("DISCORD_TOKEN is missing.")
@@ -37,7 +36,7 @@ if not AUTHORIZED_GUILDS:
     raise RuntimeError("GUILD_IDS is missing.")
 
 # =========================================================
-#                       LOGGING
+# LOGGING
 # =========================================================
 
 logging.basicConfig(
@@ -48,7 +47,7 @@ logging.basicConfig(
 logger = logging.getLogger("discord_bot")
 
 # =========================================================
-#                    BOT CONFIGURATION
+# BOT CONFIGURATION
 # =========================================================
 
 intents = discord.Intents.default()
@@ -77,7 +76,6 @@ class DiscordBot(commands.Bot):
             self.tree.copy_global_to(guild=guild)
 
             try:
-
                 synced = await self.tree.sync(guild=guild)
 
                 logger.info(
@@ -87,13 +85,11 @@ class DiscordBot(commands.Bot):
                 )
 
             except discord.HTTPException:
-
                 logger.exception(
                     "Failed to sync server %s",
                     guild_id,
                 )
 
-        # Remove obsolete global commands.
         self.tree.clear_commands(guild=None)
         await self.tree.sync()
 
@@ -104,7 +100,6 @@ class DiscordBot(commands.Bot):
         logger.info("Logged in as %s", self.user)
 
         for guild in self.guilds:
-
             logger.info(
                 "Connected to %s (%s)",
                 guild.name,
@@ -115,7 +110,7 @@ class DiscordBot(commands.Bot):
 bot = DiscordBot()
 
 # =========================================================
-#                    PERMISSION CHECK
+# AUTHORIZATION
 # =========================================================
 
 
@@ -136,14 +131,28 @@ def authorized(interaction: discord.Interaction):
     )
 
 
+def voice_authorized(interaction: discord.Interaction):
+
+    if interaction.guild is None:
+        return False
+
+    if interaction.guild_id not in AUTHORIZED_GUILDS:
+        return False
+
+    return (
+        interaction.user.id == interaction.guild.owner_id
+        or interaction.user.id in AUTHORIZED_USERS
+    )
+
+
 # =========================================================
-#                     MASS DM COMMAND
+# MASS DM COMMAND
 # =========================================================
 
 
 @bot.tree.command(
     name="massdm",
-    description="Send private messages to announcement members",
+    description="Send a private message to the friend group",
 )
 @app_commands.guild_only()
 @app_commands.default_permissions(manage_guild=True)
@@ -154,30 +163,26 @@ def authorized(interaction: discord.Interaction):
     key=lambda interaction: interaction.guild_id,
 )
 @app_commands.describe(
-    message="The message to send"
+    message="The message to send",
+    consent_confirmed="Confirm everyone has agreed to receive DMs",
 )
 async def massdm(
     interaction: discord.Interaction,
     message: app_commands.Range[str, 1, 1800],
+    consent_confirmed: bool,
 ):
+
+    if not consent_confirmed:
+        await interaction.response.send_message(
+            "Please confirm that the recipients agree to receive DMs.",
+            ephemeral=True,
+        )
+        return
 
     if broadcast_lock.locked():
 
         await interaction.response.send_message(
             "A broadcast is already running.",
-            ephemeral=True,
-        )
-        return
-
-    role = discord.utils.get(
-        interaction.guild.roles,
-        name=ANNOUNCEMENT_ROLE,
-    )
-
-    if role is None:
-
-        await interaction.response.send_message(
-            "The Announcements role does not exist.",
             ephemeral=True,
         )
         return
@@ -193,7 +198,7 @@ async def massdm(
                 async for member in interaction.guild.fetch_members(
                     limit=None
                 )
-                if not member.bot and role in member.roles
+                if not member.bot
             ]
 
         except discord.HTTPException:
@@ -208,6 +213,15 @@ async def massdm(
 
             await interaction.followup.send(
                 "No eligible recipients found.",
+                ephemeral=True,
+            )
+            return
+
+        if len(members) > MAX_RECIPIENTS:
+
+            await interaction.followup.send(
+                f"Broadcast cancelled. Maximum recipients: "
+                f"{MAX_RECIPIENTS}.",
                 ephemeral=True,
             )
             return
@@ -296,7 +310,7 @@ async def massdm(
 
 
 # =========================================================
-#                       JOIN COMMAND
+# JOIN COMMAND
 # =========================================================
 
 
@@ -305,7 +319,7 @@ async def massdm(
     description="Join your current voice channel",
 )
 @app_commands.guild_only()
-@app_commands.check(authorized)
+@app_commands.check(voice_authorized)
 async def join(interaction: discord.Interaction):
 
     voice_state = interaction.user.voice
@@ -383,14 +397,13 @@ async def join(interaction: discord.Interaction):
         logger.exception("Voice connection failed")
 
         await interaction.followup.send(
-            "Unable to connect to the voice channel. "
-            "Check the Railway logs.",
+            "Unable to connect. Check Railway logs.",
             ephemeral=True,
         )
 
 
 # =========================================================
-#                       LEAVE COMMAND
+# LEAVE COMMAND
 # =========================================================
 
 
@@ -399,7 +412,7 @@ async def join(interaction: discord.Interaction):
     description="Disconnect from the voice channel",
 )
 @app_commands.guild_only()
-@app_commands.check(authorized)
+@app_commands.check(voice_authorized)
 async def leave(interaction: discord.Interaction):
 
     voice_client = interaction.guild.voice_client
@@ -439,7 +452,7 @@ async def leave(interaction: discord.Interaction):
 
 
 # =========================================================
-#                    GLOBAL ERROR HANDLING
+# GLOBAL ERROR HANDLING
 # =========================================================
 
 
@@ -448,6 +461,21 @@ async def command_error(
     interaction: discord.Interaction,
     error: app_commands.AppCommandError,
 ):
+
+    original = getattr(error, "original", error)
+
+    if isinstance(original, discord.HTTPException):
+
+        if original.code in (40060, 10062):
+
+            logger.warning(
+                "Duplicate or expired interaction: %s",
+                interaction.id,
+            )
+            return
+
+    if isinstance(original, discord.InteractionResponded):
+        return
 
     if isinstance(error, app_commands.CommandOnCooldown):
 
@@ -469,25 +497,35 @@ async def command_error(
 
         message = "An unexpected error occurred."
 
-    if interaction.response.is_done():
+    try:
 
-        await interaction.followup.send(
-            message,
-            ephemeral=True,
-        )
+        if interaction.response.is_done():
 
-    else:
+            await interaction.followup.send(
+                message,
+                ephemeral=True,
+            )
 
-        await interaction.response.send_message(
-            message,
-            ephemeral=True,
-        )
+        else:
+
+            await interaction.response.send_message(
+                message,
+                ephemeral=True,
+            )
+
+    except discord.InteractionResponded:
+        return
+
+    except discord.HTTPException as exc:
+
+        if exc.code not in (40060, 10062):
+            logger.exception("Failed to send error response")
 
 
 # =========================================================
-#                       START BOT
+# START BOT
 # =========================================================
 
 
 if __name__ == "__main__":
-    bot.run(TOKEN)
+    bot.run(TOKEN, log_handler=None)
