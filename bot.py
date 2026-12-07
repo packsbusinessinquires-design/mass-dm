@@ -17,7 +17,7 @@ TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 GUILD_ID = int(os.environ["GUILD_ID"])
 
 MAX_RECIPIENTS = 99999999
-DM_DELAY = 2
+DM_DELAY = .25
 COOLDOWN = 0
 
 if not TOKEN:
