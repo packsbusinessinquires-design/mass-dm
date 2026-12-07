@@ -14,14 +14,27 @@ from dotenv import load_dotenv
 load_dotenv()
 
 TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-GUILD_ID = int(os.environ["GUILD_ID"])
 
-MAX_RECIPIENTS = 99999999
-DM_DELAY = 0
-COOLDOWN = 0
+AUTHORIZED_GUILDS = {
+    int(guild_id.strip())
+    for guild_id in os.getenv("GUILD_IDS", "").split(",")
+    if guild_id.strip()
+}
+
+AUTHORIZED_USERS = {
+    1445955834210418698,
+}
+
+ANNOUNCEMENT_ROLE = "Announcements"
+
+DM_DELAY = 2
+COOLDOWN = 300
 
 if not TOKEN:
     raise RuntimeError("DISCORD_TOKEN is missing.")
+
+if not AUTHORIZED_GUILDS:
+    raise RuntimeError("GUILD_IDS is missing.")
 
 # =========================================================
 #                       LOGGING
@@ -41,8 +54,6 @@ logger = logging.getLogger("massdm_bot")
 intents = discord.Intents.default()
 intents.members = True
 
-GUILD = discord.Object(id=GUILD_ID)
-
 broadcast_lock = asyncio.Lock()
 
 
@@ -56,59 +67,105 @@ class MassDMBot(commands.Bot):
         )
 
     async def setup_hook(self):
-        synced = await self.tree.sync(guild=GUILD)
-        logger.info("Synced %d commands", len(synced))
+
+        for guild_id in AUTHORIZED_GUILDS:
+
+            guild = discord.Object(id=guild_id)
+
+            self.tree.copy_global_to(guild=guild)
+
+            try:
+                synced = await self.tree.sync(guild=guild)
+
+                logger.info(
+                    "Synced %d commands to server %s",
+                    len(synced),
+                    guild_id,
+                )
+
+            except discord.HTTPException:
+                logger.exception(
+                    "Failed to sync server %s",
+                    guild_id,
+                )
 
     async def on_ready(self):
+
         logger.info("Logged in as %s", self.user)
+
+        for guild in self.guilds:
+            logger.info(
+                "Connected to %s (%s)",
+                guild.name,
+                guild.id,
+            )
 
 
 bot = MassDMBot()
 
 # =========================================================
+#                    PERMISSION CHECK
+# =========================================================
+
+
+def authorized(interaction: discord.Interaction):
+
+    if interaction.guild is None:
+        return False
+
+    if interaction.guild_id not in AUTHORIZED_GUILDS:
+        return False
+
+    return (
+        interaction.user.id == interaction.guild.owner_id
+        or (
+            interaction.user.id in AUTHORIZED_USERS
+            and interaction.permissions.manage_guild
+        )
+    )
+
+# =========================================================
 #                     MASS DM COMMAND
 # =========================================================
 
+
 @bot.tree.command(
     name="massdm",
-    description="Send a private announcement to the friend group",
-    guild=GUILD,
+    description="Send private announcements to members",
 )
 @app_commands.guild_only()
-@app_commands.default_permissions(administrator=True)
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.check(authorized)
 @app_commands.checks.cooldown(
     1,
     COOLDOWN,
     key=lambda interaction: interaction.guild_id,
 )
 @app_commands.describe(
-    message="The message to send to members"
+    message="The announcement to send"
 )
 async def massdm(
     interaction: discord.Interaction,
     message: app_commands.Range[str, 1, 1800],
 ):
 
-    # Restrict command to authorized server.
-    if interaction.guild_id != GUILD_ID:
-        await interaction.response.send_message(
-            "Unauthorized server.",
-            ephemeral=True,
-        )
-        return
-
-    # Restrict command to server owner.
-    if interaction.user.id != interaction.guild.owner_id:
-        await interaction.response.send_message(
-            "Only the server owner can use this command.",
-            ephemeral=True,
-        )
-        return
-
-    # Prevent simultaneous broadcasts.
     if broadcast_lock.locked():
+
         await interaction.response.send_message(
             "A broadcast is already running.",
+            ephemeral=True,
+        )
+        return
+
+    role = discord.utils.get(
+        interaction.guild.roles,
+        name=ANNOUNCEMENT_ROLE,
+    )
+
+    if role is None:
+
+        await interaction.response.send_message(
+            "The Announcements role does not exist.",
             ephemeral=True,
         )
         return
@@ -123,21 +180,21 @@ async def massdm(
                 async for member in interaction.guild.fetch_members(
                     limit=None
                 )
-                if not member.bot
+                if not member.bot and role in member.roles
             ]
 
         except discord.HTTPException:
+
             await interaction.followup.send(
                 "Unable to retrieve server members.",
                 ephemeral=True,
             )
             return
 
-        # Enforce small private-group recipient limit.
-        if len(members) > MAX_RECIPIENTS:
+        if not members:
+
             await interaction.followup.send(
-                f"Broadcast cancelled. Maximum recipients: "
-                f"{MAX_RECIPIENTS}.",
+                "No eligible announcement recipients.",
                 ephemeral=True,
             )
             return
@@ -153,6 +210,7 @@ async def massdm(
         for member in members:
 
             try:
+
                 await member.send(
                     announcement,
                     allowed_mentions=discord.AllowedMentions.none(),
@@ -161,35 +219,39 @@ async def massdm(
                 successful += 1
 
                 logger.info(
-                    "DM delivered to user %s",
+                    "DM delivered to %s",
                     member.id,
                 )
 
             except discord.Forbidden:
+
                 failed += 1
 
                 logger.warning(
-                    "DM unavailable for user %s",
+                    "DM unavailable for %s",
                     member.id,
                 )
 
             except discord.HTTPException:
+
                 failed += 1
 
                 logger.warning(
-                    "DM delivery failed for user %s",
+                    "DM failed for %s",
                     member.id,
                 )
 
             await asyncio.sleep(DM_DELAY)
 
-        # =================================================
-        #                  DELIVERY REPORT
-        # =================================================
-
         embed = discord.Embed(
             title="Mass DM Complete",
             color=discord.Color.green(),
+        )
+
+        embed.add_field(
+            name="Server",
+            value=interaction.guild.name,
+            inline=False,
         )
 
         embed.add_field(
@@ -219,10 +281,10 @@ async def massdm(
             ephemeral=True,
         )
 
-
 # =========================================================
 #                    ERROR HANDLING
 # =========================================================
+
 
 @massdm.error
 async def massdm_error(
@@ -237,25 +299,37 @@ async def massdm_error(
             f"Try again in {error.retry_after:.0f} seconds."
         )
 
+    elif isinstance(error, app_commands.CheckFailure):
+
+        message = "You are not authorized to use this command."
+
     else:
-        logger.error("Mass DM command failed", exc_info=error)
+
+        logger.error(
+            "Mass DM command failed",
+            exc_info=error,
+        )
+
         message = "An unexpected error occurred."
 
     if interaction.response.is_done():
+
         await interaction.followup.send(
             message,
             ephemeral=True,
         )
+
     else:
+
         await interaction.response.send_message(
             message,
             ephemeral=True,
         )
 
-
 # =========================================================
 #                       START BOT
 # =========================================================
+
 
 if __name__ == "__main__":
     bot.run(TOKEN)
